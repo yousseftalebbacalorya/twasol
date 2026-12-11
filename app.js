@@ -387,6 +387,7 @@
             '<button class="btn btn-gold" type="submit">احفظ</button>' +
           '</form>' +
           '<button class="btn btn-ghost" data-act="signout" style="margin-top:6px">اطلع من الحساب</button>' +
+          '<p style="margin-top:18px;text-align:center"><a href="./privacy.html" style="color:var(--muted);font-size:13px">الخصوصية</a></p>' +
         '</main>' +
       '</div>' + navBar();
   }
