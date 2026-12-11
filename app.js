@@ -315,7 +315,10 @@
       if (el.getAttribute('data-loading') === '1') continue;
       el.setAttribute('data-loading', '1');
       var u = await photoUrl(el.getAttribute('data-path'));
-      if (u) el.src = u;
+      if (!u) continue;
+      el.addEventListener('load', function (ev) { ev.target.classList.add('on'); });
+      el.src = u;
+      if (el.complete && el.naturalWidth) el.classList.add('on');
     }
   }
 
