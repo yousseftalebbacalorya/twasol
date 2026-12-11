@@ -2,18 +2,20 @@
    تواصل — إعدادات الاتصال
    ============================================================
 
-   الحاجتين اللي تحت دول بس اللي بتغيّرهم.
-   بتجيبهم من مشروعك في Supabase:
-     Project Settings ← API
-       SUPABASE_URL      = Project URL        (شكله: https://xxxxx.supabase.co)
-       SUPABASE_ANON_KEY = anon public key    (نص طويل بيبدأ بـ eyJ...)
+   الحاجتين اللي تحت دول مربوطين بمشروع Supabase بتاع تواصل.
+   لو غيّرت المشروع، بتجيب القيم الجديدة من:
+     Project Settings ← API Keys
 
-   مفتاح الـ anon مش سر: ده المفتاح اللي المتصفح بيستخدمه، واللي
-   بيحمي البيانات فعليًا هو الصلاحيات (RLS) اللي في supabase/schema.sql.
-   المفتاح التاني (service_role) متحطّهوش هنا أبدًا.
+     SUPABASE_URL          = Project URL   (https://xxxxx.supabase.co)
+     SUPABASE_ANON_KEY     = Publishable key (بيبدأ بـ sb_publishable_...)
+                             أو المفتاح القديم anon public (بيبدأ بـ eyJ...)
+
+   مفتاح الـ publishable مش سر: ده المفتاح اللي المتصفح بيستخدمه،
+   واللي بيحمي البيانات فعليًا هو الصلاحيات (RLS) اللي في schema.sql.
+   المفتاح التاني (secret / service_role) متحطّهوش هنا أبدًا.
    ============================================================ */
 
 window.TWASOL_CONFIG = {
-  SUPABASE_URL: "https://YOUR-PROJECT-REF.supabase.co",
-  SUPABASE_ANON_KEY: "YOUR-ANON-PUBLIC-KEY"
+  SUPABASE_URL: "https://ttkfemyidxsyqewkppjv.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_87G_SvCChaIoBqRWtR6KrQ_bHqDdwvA"
 };
