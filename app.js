@@ -19,8 +19,12 @@
     answers: [],
     circles: [],
     view: 'home',
-    editing: false
+    editing: false,
+    photo: null
   };
+
+  // signed photo URLs, kept for an hour so we do not re-sign on every render
+  var signed = {};
 
   /* ---------------------------------------------------------
      helpers
@@ -142,11 +146,16 @@
 
     var a = await state.client
       .from('answers')
-      .select('body,created_at,user_id,profiles(username,display_name)')
+      .select('body,created_at,user_id,photo_path,profiles(username,display_name)')
       .eq('answer_date', state.question.answer_date)
       .order('created_at', { ascending: true });
     if (a.error) { toast(humanError(a.error)); return; }
     state.answers = a.data || [];
+    var my = null;
+    for (var i = 0; i < state.answers.length; i++) {
+      if (state.answers[i].user_id === meId()) my = state.answers[i];
+    }
+    state.photo = my && my.photo_path ? my.photo_path : null;
   }
 
   async function loadCircles() {
@@ -256,6 +265,100 @@
     '</header>';
   }
 
+  /* photos: shrink on the device, upload to a private bucket,
+     show through short-lived signed links */
+
+  function shrink(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        var max = 1280;
+        var scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        var w = Math.max(1, Math.round(img.naturalWidth * scale));
+        var h = Math.max(1, Math.round(img.naturalHeight * scale));
+        var c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) {
+          if (!b) { reject(new Error('encode')); return; }
+          if (b.size <= 400 * 1024) { resolve(b); return; }
+          c.toBlob(function (b2) {
+            resolve(b2 && b2.size < b.size ? b2 : b);
+          }, 'image/jpeg', 0.6);
+        }, 'image/jpeg', 0.8);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('decode')); };
+      img.src = url;
+    });
+  }
+
+  function photoTag(path) {
+    return '<div class="photo-frame"><img class="ans-photo" data-path="' + esc(path) +
+      '" alt="صورة مع الإجابة" loading="lazy" decoding="async"></div>';
+  }
+
+  async function photoUrl(path) {
+    var hit = signed[path];
+    if (hit && hit.exp > Date.now() + 60000) return hit.url;
+    var r = await state.client.storage.from('answers').createSignedUrl(path, 3600);
+    if (r.error || !r.data) return '';
+    signed[path] = { url: r.data.signedUrl, exp: Date.now() + 3600 * 1000 };
+    return r.data.signedUrl;
+  }
+
+  async function hydratePhotos() {
+    var imgs = app.querySelectorAll('img[data-path]');
+    for (var i = 0; i < imgs.length; i++) {
+      var el = imgs[i];
+      if (el.getAttribute('data-loading') === '1') continue;
+      el.setAttribute('data-loading', '1');
+      var u = await photoUrl(el.getAttribute('data-path'));
+      if (u) el.src = u;
+    }
+  }
+
+  async function takePhoto(file) {
+    if (!state.question) { toast('استنى السؤال يحمل الأول.'); return; }
+    if (file.size > 25 * 1024 * 1024) { toast('الصورة كبيرة أوي.'); return; }
+    toast('بنصغّر الصورة…');
+    var blob;
+    try { blob = await shrink(file); } catch (e) { toast('مش قادر أفتح الصورة دي.'); return; }
+    toast('بنرفع الصورة…');
+    var path = meId() + '/' + state.question.answer_date + '.jpg';
+    var up = await state.client.storage.from('answers')
+      .upload(path, blob, { contentType: 'image/jpeg', upsert: true });
+    if (up.error) { toast(humanError(up.error)); return; }
+    delete signed[path];
+    state.photo = path;
+    keepText();
+    toast('الصورة جاهزة.');
+  }
+
+  function keepText() {
+    var t = document.getElementById('ans');
+    var v = t ? t.value : '';
+    render();
+    var t2 = document.getElementById('ans');
+    if (t2) t2.value = v;
+  }
+
+  function photoPicker() {
+    var has = state.photo;
+    return '<div class="photo-pick">' +
+      '<input id="ph" type="file" accept="image/*" hidden>' +
+      (has
+        ? '<div class="photo-prev"><img data-path="' + esc(has) + '" alt="صورتك" loading="lazy" decoding="async">' +
+          '<button type="button" class="btn btn-ghost btn-small" data-act="remove-photo">شيل الصورة</button></div>'
+        : '<button type="button" class="btn btn-ghost btn-small" data-act="pick-photo">صورة مع الإجابة</button>') +
+      '<p class="fine" style="margin:8px 0 0">' +
+        (has ? 'هتتبعت مع الإجابة، ومش هتتشوف غير للي في دايرتك.'
+             : 'اختياري. بتتصغّر على موبايلك قبل ما تترفع، ومش بتتشوف غير للي في دايرتك.') +
+      '</p>' +
+    '</div>';
+  }
+
   function renderHome() {
     var mine = null;
     var others = [];
@@ -278,6 +381,7 @@
       answerArea =
         '<section class="card mine">' +
           '<div class="q-meta">إجابتك</div>' +
+          (mine.photo_path ? photoTag(mine.photo_path) : '') +
           '<p class="ans-body">' + esc(mine.body) + '</p>' +
           '<div class="btn-row" style="margin-top:14px">' +
             '<button class="btn btn-ghost btn-small" data-act="edit">عدّلها</button>' +
@@ -290,6 +394,7 @@
           '<textarea id="ans" name="body" required maxlength="1000" ' +
             'placeholder="اكتب اللي في دماغك، مفيش حد هيقيّمك هنا.">' +
             (mine ? esc(mine.body) : '') + '</textarea>' +
+          photoPicker() +
           '<div class="btn-row">' +
             '<button class="btn btn-gold" type="submit">' + (mine ? 'احفظ' : 'ابعت') + '</button>' +
             (mine ? '<button class="btn btn-ghost" type="button" data-act="cancel-edit">إلغاء</button>' : '') +
@@ -312,6 +417,7 @@
             '<span class="handle">@' + esc(p.username || '') + '</span>' +
             '<span class="ago">' + esc(timeAgo(a.created_at)) + '</span>' +
           '</div>' +
+          (a.photo_path ? photoTag(a.photo_path) : '') +
           '<p class="ans-body">' + esc(a.body) + '</p>' +
         '</article>';
       }).join('');
@@ -398,6 +504,7 @@
     if (state.view === 'circles') renderCircles();
     else if (state.view === 'me') renderMe();
     else renderHome();
+    hydratePhotos();
   }
 
   /* ---------------------------------------------------------
@@ -437,7 +544,8 @@
         user_id: meId(),
         answer_date: state.question.answer_date,
         question_id: state.question.id,
-        body: body
+        body: body,
+        photo_path: state.photo || null
       }, { onConflict: 'user_id,answer_date' });
       if (res.error) { toast(humanError(res.error)); return; }
       state.editing = false;
@@ -526,6 +634,13 @@
     else if (act === 'edit') { state.editing = true; render(); var t = document.getElementById('ans'); if (t) t.focus(); }
     else if (act === 'cancel-edit') { state.editing = false; render(); }
     else if (act === 'copy') { copyCode(el.getAttribute('data-code'), el); }
+    else if (act === 'pick-photo') { var inp = document.getElementById('ph'); if (inp) inp.click(); }
+    else if (act === 'remove-photo') { state.photo = null; keepText(); }
+  });
+
+  app.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t && t.id === 'ph' && t.files && t.files[0]) takePhoto(t.files[0]);
   });
 
   app.addEventListener('submit', function (e) {
