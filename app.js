@@ -267,8 +267,24 @@
     toast('في إجابة جديدة من دايرتك.');
   }
 
+  // the question changes at midnight in Cairo; a tab left open overnight
+  // should pick up the new one instead of watching yesterday's answers
+  function cairoToday() {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).format(new Date());
+    } catch (e) { return ''; }
+  }
+
   function onVisible() {
-    if (document.visibilityState === 'visible') pollAnswers();
+    if (document.visibilityState !== 'visible') return;
+    var today = cairoToday();
+    if (today && state.question && state.question.answer_date !== today) {
+      pullAndRender().then(function () { pollAnswers({ silent: true }); });
+      return;
+    }
+    pollAnswers();
   }
 
   function startPolling() {
