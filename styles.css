@@ -533,3 +533,106 @@ code {
 }
 
 .ans-photo.on { opacity: 1; }
+
+/* ------------------------------------------------------------
+   «إشعار لما حد يجاوب» — the opt-in switch and the in-app note
+   ------------------------------------------------------------ */
+
+.switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.switch-copy { flex: 1; min-width: 0; }
+.switch-copy h3 { margin: 0 0 6px; }
+.switch-copy .fine { margin: 0; }
+
+.switch {
+  flex: none;
+  position: relative;
+  width: 52px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #0d0d0f;
+  cursor: pointer;
+  transition: background .18s, border-color .18s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.switch span {
+  position: absolute;
+  top: 3px;
+  inset-inline-start: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #56524a;
+  transition: transform .18s ease, background .18s;
+}
+
+.switch.on {
+  background: rgba(212, 175, 98, .18);
+  border-color: rgba(212, 175, 98, .55);
+}
+
+.switch.on span {
+  transform: translateX(-20px);
+  background: linear-gradient(160deg, var(--gold-bright), var(--gold));
+}
+
+.switch:focus-visible {
+  outline: 2px solid rgba(212, 175, 98, .7);
+  outline-offset: 2px;
+}
+
+.card .note { margin-top: 14px; }
+
+/* the in-app "someone answered" bar */
+
+.fresh {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: start;
+  color: var(--gold-bright);
+  background: rgba(212, 175, 98, .10);
+  border: 1px solid rgba(212, 175, 98, .38);
+  border-radius: 13px;
+  padding: 12px 14px;
+  margin: 0 0 14px;
+  cursor: pointer;
+}
+
+.fresh::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 10px rgba(212, 175, 98, .8);
+  flex: none;
+}
+
+.tabs button.has-new { color: var(--gold); }
+
+.tabs button.has-new::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  inset-inline-end: 20%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 8px rgba(212, 175, 98, .9);
+}
+
+.tabs button { position: relative; }
