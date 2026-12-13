@@ -20,7 +20,9 @@
     circles: [],
     view: 'home',
     editing: false,
-    photo: null
+    photo: null,
+    notify: { on: false, seen: {} },
+    fresh: 0
   };
 
   // signed photo URLs, kept for an hour so we do not re-sign on every render
@@ -124,6 +126,235 @@
   }
 
   /* ---------------------------------------------------------
+     notifications: "someone in your circle answered"
+
+     - off by default, and each person turns it on for themselves
+     - the notice says only that there is a new answer: never the
+       answer text, never the photo, never who wrote it
+     - the setting and the "already seen" list live on this device
+       only (localStorage); nothing about it is sent to the server
+     - it works while the site is open in a tab
+     --------------------------------------------------------- */
+
+  var NKEY = 'twasol.notify.v1';
+  var POLL_MS = 60000;
+  var pollTimer = null;
+  var watching = false;
+
+  function notifyStore() {
+    var raw = null;
+    try { raw = window.localStorage.getItem(NKEY); } catch (e) { return { on: false, seen: {} }; }
+    if (!raw) return { on: false, seen: {} };
+    try {
+      var v = JSON.parse(raw);
+      return {
+        on: !!v.on,
+        seen: (v.seen && typeof v.seen === 'object') ? v.seen : {}
+      };
+    } catch (e) {
+      return { on: false, seen: {} };
+    }
+  }
+
+  function notifySave() {
+    try {
+      window.localStorage.setItem(NKEY, JSON.stringify({
+        on: !!state.notify.on,
+        seen: state.notify.seen || {}
+      }));
+    } catch (e) { /* private mode: the setting just will not stick */ }
+  }
+
+  function notifyPermission() {
+    if (!('Notification' in window)) return 'none';
+    return window.Notification.permission || 'default';
+  }
+
+  function seenFor(date) {
+    var v = state.notify.seen[date];
+    return Array.isArray(v) ? v : null;
+  }
+
+  function markSeen(date, ids) {
+    var cur = seenFor(date) || [];
+    var set = {};
+    cur.forEach(function (id) { set[id] = 1; });
+    ids.forEach(function (id) { set[id] = 1; });
+    var next = {};
+    Object.keys(state.notify.seen).forEach(function (d) { next[d] = state.notify.seen[d]; });
+    next[date] = Object.keys(set);
+    var days = Object.keys(next).sort();
+    while (days.length > 7) delete next[days.shift()];
+    state.notify.seen = next;
+    notifySave();
+  }
+
+  function showSystemNotice() {
+    try {
+      var n = new window.Notification('تواصل', {
+        body: 'في إجابة جديدة من حد في دايرتك.',
+        tag: 'twasol-new-answer',
+        lang: 'ar',
+        dir: 'rtl'
+      });
+      n.onclick = function () {
+        try { window.focus(); } catch (e) {}
+        n.close();
+      };
+    } catch (e) { /* some browsers refuse without a service worker */ }
+  }
+
+  function paintTabDot() {
+    var b = app.querySelector('.tabs button[data-view="home"]');
+    if (b) b.classList.add('has-new');
+  }
+
+  function answerBoxText() {
+    var t = document.getElementById('ans');
+    return t ? t.value : null;
+  }
+
+  async function pullAndRender() {
+    var keep = answerBoxText();
+    await loadToday();
+    state.fresh = 0;
+    render();
+    if (keep !== null) {
+      var t = document.getElementById('ans');
+      if (t) t.value = keep;
+    }
+  }
+
+  async function pollAnswers(opts) {
+    opts = opts || {};
+    if (!state.notify.on || !state.session || !state.profile || !state.question) return;
+    var date = state.question.answer_date;
+    var res;
+    try {
+      res = await state.client.from('answers').select('user_id').eq('answer_date', date);
+    } catch (e) { return; }
+    if (!res || res.error) return;
+
+    var uid = meId();
+    var ids = [];
+    (res.data || []).forEach(function (a) {
+      if (a.user_id && a.user_id !== uid && ids.indexOf(a.user_id) < 0) ids.push(a.user_id);
+    });
+
+    var seen = seenFor(date);
+    if (!seen) { markSeen(date, ids); return; }   // first look of the day is the baseline
+
+    var freshIds = ids.filter(function (id) { return seen.indexOf(id) < 0; });
+    if (!freshIds.length) return;
+    markSeen(date, freshIds);
+    if (opts.silent) return;
+    await announce(freshIds.length);
+  }
+
+  async function announce(count) {
+    state.fresh = (state.fresh || 0) + count;
+    if (document.visibilityState === 'hidden') {
+      if (notifyPermission() === 'granted') showSystemNotice();
+      paintTabDot();
+      return;
+    }
+    if (state.view === 'home') {
+      await pullAndRender();
+      toast('في إجابة جديدة من دايرتك.');
+      return;
+    }
+    paintTabDot();
+    toast('في إجابة جديدة من دايرتك.');
+  }
+
+  function onVisible() {
+    if (document.visibilityState === 'visible') pollAnswers();
+  }
+
+  function startPolling() {
+    stopPolling();
+    if (!state.notify.on) return;
+    pollTimer = setInterval(function () { pollAnswers(); }, POLL_MS);
+    if (!watching) {
+      document.addEventListener('visibilitychange', onVisible);
+      watching = true;
+    }
+  }
+
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  async function notifyBoot() {
+    state.notify = notifyStore();
+    if (!state.notify.on) return;
+    // what happened while the site was closed is not news any more
+    await pollAnswers({ silent: true });
+    startPolling();
+  }
+
+  async function toggleNotify() {
+    if (state.notify.on) {
+      state.notify.on = false;
+      notifySave();
+      stopPolling();
+      render();
+      toast('قفلت الإشعارات. الموقع شغال عادي.');
+      return;
+    }
+
+    // flip the switch right away; the browser's own prompt may take a moment
+    state.notify.on = true;
+    state.notify.seen = {};
+    notifySave();
+    render();
+
+    // ask inside the click, before any await, so the browser keeps the gesture
+    var perm = notifyPermission();
+    var asked = null;
+    if (perm === 'default' && 'Notification' in window) {
+      try { asked = window.Notification.requestPermission(); } catch (e) { asked = null; }
+    }
+
+    await pollAnswers();          // baseline: nothing old is announced
+    startPolling();
+
+    if (asked) {
+      try { perm = await asked; } catch (e) { perm = 'denied'; }
+    }
+    render();
+    toast(perm === 'granted'
+      ? 'الإشعارات اتفعّلت.'
+      : 'اتفعّلت جوه الموقع. المتصفح مش سامح بإشعارات النظام.');
+  }
+
+  function notifyCard() {
+    var on = state.notify.on;
+    var perm = notifyPermission();
+    var note;
+    if (!on) note = 'مقفول. الموقع شغال عادي من غيره.';
+    else if (perm === 'granted') note = 'شغال: تنبيه من المتصفح، وبرضه جوه الموقع.';
+    else if (perm === 'denied') note = 'المتصفح رافض إشعارات النظام، فهيظهرلك تنبيه جوه الموقع بس.';
+    else if (perm === 'none') note = 'المتصفح ده مش بيدعم إشعارات النظام، فهيظهرلك تنبيه جوه الموقع بس.';
+    else note = 'هيظهرلك تنبيه جوه الموقع، وبعد ما تسمح للمتصفح هيوصلك برّه كمان.';
+
+    return '<section class="card">' +
+      '<div class="switch-row">' +
+        '<div class="switch-copy">' +
+          '<h3>إشعار لما حد يجاوب</h3>' +
+          '<p class="fine">بيقول بس إن في إجابة جديدة من حد في دايرتك، من غير نص الإجابة ولا الصورة.</p>' +
+        '</div>' +
+        '<button type="button" class="switch' + (on ? ' on' : '') + '" role="switch" ' +
+          'aria-checked="' + (on ? 'true' : 'false') + '" aria-label="إشعار لما حد يجاوب" ' +
+          'data-act="notify-toggle"><span></span></button>' +
+      '</div>' +
+      '<p class="fine note">' + esc(note) + '</p>' +
+      (on ? '<button type="button" class="btn btn-ghost btn-small" data-act="notify-test">جرّب التنبيه</button>' : '') +
+      '<p class="fine">بيشتغل والموقع مفتوح في تاب. لو قفلت التاب خالص، مش هيوصلك.</p>' +
+    '</section>';
+  }
+
+  /* ---------------------------------------------------------
      data
      --------------------------------------------------------- */
 
@@ -178,6 +409,8 @@
 
   async function signOut() {
     await state.client.auth.signOut();
+    stopPolling();
+    state.fresh = 0;
     state.session = null;
     state.profile = null;
     state.answers = [];
@@ -426,9 +659,13 @@
       }).join('');
     }
 
+    var freshBar = state.fresh
+      ? '<button type="button" class="fresh" data-act="show-new">في إجابة جديدة من حد في دايرتك</button>'
+      : '';
+
     app.innerHTML =
       '<div class="page">' + topBar() +
-        '<main>' + questionCard + answerArea +
+        '<main>' + freshBar + questionCard + answerArea +
           '<h3 class="sec">إجابات دايرتك</h3>' + list +
         '</main>' +
       '</div>' + navBar();
@@ -495,6 +732,7 @@
             '</div>' +
             '<button class="btn btn-gold" type="submit">احفظ</button>' +
           '</form>' +
+          notifyCard() +
           '<button class="btn btn-ghost" data-act="signout" style="margin-top:6px">اطلع من الحساب</button>' +
           '<p style="margin-top:18px;text-align:center"><a href="./privacy.html" style="color:var(--muted);font-size:13px">الخصوصية</a></p>' +
         '</main>' +
@@ -633,10 +871,21 @@
     if (act === 'signin') { busy(el, true, 'بيفتح جوجل…'); signIn(); }
     else if (act === 'signout') { signOut(); }
     else if (act === 'reload') { window.location.reload(); }
-    else if (act === 'tab') { state.view = el.getAttribute('data-view'); state.editing = false; render(); }
+    else if (act === 'tab') {
+      state.view = el.getAttribute('data-view');
+      state.editing = false;
+      if (state.view === 'home' && state.fresh) { pullAndRender(); return; }
+      render();
+    }
     else if (act === 'edit') { state.editing = true; render(); var t = document.getElementById('ans'); if (t) t.focus(); }
     else if (act === 'cancel-edit') { state.editing = false; render(); }
     else if (act === 'copy') { copyCode(el.getAttribute('data-code'), el); }
+    else if (act === 'notify-toggle') { toggleNotify(); }
+    else if (act === 'notify-test') {
+      if (notifyPermission() === 'granted') { showSystemNotice(); toast('ده شكل التنبيه.'); }
+      else toast('المتصفح مش سامح بإشعارات النظام. هتلاقي التنبيه جوه الموقع.');
+    }
+    else if (act === 'show-new') { pullAndRender(); }
     else if (act === 'pick-photo') { var inp = document.getElementById('ph'); if (inp) inp.click(); }
     else if (act === 'remove-photo') { state.photo = null; keepText(); }
   });
@@ -668,6 +917,7 @@
     if (!state.profile) { renderOnboarding(); return; }
     await Promise.all([loadToday(), loadCircles()]);
     render();
+    notifyBoot();
   }
 
   async function boot() {
